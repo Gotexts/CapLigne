@@ -1,0 +1,791 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#11161c">
+<title>CapLigne</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+/* Pupitre conducteur : carte plein écran + bandeau d'information latéral (paysage) ou bas (portrait). Sombre par défaut pour la conduite de nuit. */
+:root{
+  --bg:#11161c; --panel:#18202a; --panel2:#212c38; --line:#2e3b4a;
+  --fg:#eef3f7; --muted:#93a3b4; --accent:#3fb6ff;
+  --ok:#3ccf7a; --late:#ff5a4f; --early:#ffb020;
+  --display:"Barlow Condensed","Arial Narrow",Arial,sans-serif;
+  --body:"Barlow","Segoe UI",Roboto,Arial,sans-serif;
+  color-scheme:dark;
+}
+:root[data-theme="light"]{
+  --bg:#eef2f5; --panel:#ffffff; --panel2:#f1f5f8; --line:#d3dce4;
+  --fg:#0f1720; --muted:#5b6b7b; --accent:#0a74c2;
+  --ok:#14934b; --late:#d6281d; --early:#b86e00;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:16px/1.4 var(--body);overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.num{font-variant-numeric:tabular-nums}
+
+/* ---------- Écran de préparation ---------- */
+#setup{position:fixed;inset:0;overflow:auto;z-index:2000;background:var(--bg);
+  padding-block:max(20px,env(safe-area-inset-top)) 40px;
+  padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
+.wrap{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:18px}
+.brand{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.brand h1{font:700 2.4rem/1 var(--display);margin:0;letter-spacing:.5px}
+.brand h1 span{color:var(--accent)}
+.brand p{margin:0;color:var(--muted)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:12px}
+.card h2{margin:0;font:600 1.05rem/1.2 var(--display);text-transform:uppercase;letter-spacing:1.2px;color:var(--muted)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.btn{border:1px solid var(--line);background:var(--panel2);border-radius:9px;padding:10px 14px;font-weight:600}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#06121c}
+.btn.big{font:700 1.3rem/1 var(--display);letter-spacing:.6px;padding:16px 22px;text-transform:uppercase}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.status{color:var(--muted);font-size:.95rem;min-height:1.4em}
+.status.err{color:var(--late)}
+.drop{border:2px dashed var(--line);border-radius:10px;padding:14px;text-align:center;color:var(--muted)}
+.drop.over{border-color:var(--accent);color:var(--fg)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{min-width:46px;padding:8px 10px;border-radius:8px;border:2px solid transparent;font:700 1.15rem/1 var(--display);text-align:center}
+.chip[aria-pressed="true"]{outline:3px solid var(--fg);outline-offset:2px}
+.seg{display:flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;flex-wrap:wrap}
+.seg button{flex:1 1 auto;border:0;background:transparent;padding:10px 12px;font-weight:600;min-width:0}
+.seg button[aria-pressed="true"]{background:var(--accent);color:#06121c}
+.trips{display:flex;flex-direction:column;gap:6px;max-height:300px;overflow:auto;padding-right:4px}
+.trip{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;text-align:left;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--panel2)}
+.trip b{font:700 1.4rem/1 var(--display)}
+.trip small{color:var(--muted)}
+.trip.past{opacity:.7}
+.trip.past .tag{color:var(--muted)}
+.trip[aria-pressed="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.trip .tag{font-size:.75rem;text-transform:uppercase;letter-spacing:1px;color:var(--accent);font-weight:700}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:.9rem;color:var(--muted)}
+input[type=date],select{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:9px 10px}
+.hint{font-size:.88rem;color:var(--muted);margin:0}
+.hint a{color:var(--accent)}
+
+/* ---------- Pupitre ---------- */
+#drive{position:fixed;inset:0;display:grid;grid-template-columns:1fr minmax(320px,400px)}
+#map{min-width:0;min-height:0;background:var(--panel2)}
+:root:not([data-theme="light"]) .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9) saturate(.7)}
+#baseSel{position:absolute;z-index:1000;right:max(10px,env(safe-area-inset-right));bottom:28px;padding:6px 8px;font-size:.85rem}
+#panel{background:var(--panel);border-left:1px solid var(--line);overflow:auto;display:flex;flex-direction:column;
+  padding-block:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-bottom));
+  padding-left:14px;padding-right:max(14px,env(safe-area-inset-right))}
+.head{display:flex;align-items:center;gap:10px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.badge{font:700 1.5rem/1 var(--display);padding:6px 10px;border-radius:7px;min-width:44px;text-align:center}
+.dest{font:600 1.25rem/1.1 var(--display);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.clock{font:700 1.6rem/1 var(--display)}
+.ecart{margin-top:12px;border-radius:12px;padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--panel2);border:2px solid var(--line)}
+.ecart .lbl{font:600 1rem/1 var(--display);text-transform:uppercase;letter-spacing:1.4px}
+.ecart .val{font:700 3.4rem/1 var(--display)}
+.ecart.ok{border-color:var(--ok)} .ecart.ok .lbl,.ecart.ok .val{color:var(--ok)}
+.ecart.late{border-color:var(--late)} .ecart.late .lbl,.ecart.late .val{color:var(--late)}
+.ecart.early{border-color:var(--early)} .ecart.early .lbl,.ecart.early .val{color:var(--early)}
+.ecart.wait .lbl,.ecart.wait .val{color:var(--accent)}
+.man{margin-top:10px;display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;background:var(--accent);color:#06121c}
+.man svg{flex:none;width:48px;height:48px}
+.man .d{font:700 1.7rem/1 var(--display)}
+.man .t{font-weight:600}
+.next{margin-top:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.k{font:600 .8rem/1 var(--display);text-transform:uppercase;letter-spacing:1.4px;color:var(--muted)}
+.next .name{font:700 1.9rem/1.05 var(--display);margin:6px 0;text-wrap:balance}
+.next .meta{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.next .time{font:700 2rem/1 var(--display)}
+.next .dist{font:600 1.3rem/1 var(--display);color:var(--muted)}
+.atstop{margin-top:10px;padding:8px 12px;border-radius:9px;background:var(--panel2);font-weight:600}
+.list{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column}
+.list li{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px dashed var(--line)}
+.list li span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.list li span:last-child{font:600 1.15rem/1 var(--display)}
+.term{margin-top:auto;padding-top:12px;display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.term b{font:700 1.3rem/1.1 var(--display)}
+.term .time{font:700 1.6rem/1 var(--display)}
+.warn{margin-top:10px;padding:8px 12px;border-radius:9px;background:var(--late);color:#fff;font-weight:700}
+
+.tools{position:absolute;z-index:1000;top:max(10px,env(safe-area-inset-top));left:max(10px,env(safe-area-inset-left));display:flex;flex-direction:column;gap:8px}
+.tbtn{width:48px;height:48px;border-radius:12px;border:1px solid var(--line);background:var(--panel);display:grid;place-items:center;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.tbtn svg{width:24px;height:24px;stroke:var(--fg);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tbtn[aria-pressed="false"] svg{opacity:.4}
+.simbar{position:absolute;z-index:1000;left:max(10px,env(safe-area-inset-left));bottom:max(10px,env(safe-area-inset-bottom));background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;max-width:calc(100% - 20px);box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.simbar .k{color:var(--accent)}
+.simbar input[type=range]{width:120px}
+.mapwrap{position:relative;min-width:0;min-height:0}
+.mapwrap #map{position:absolute;inset:0}
+.done{position:fixed;inset:0;z-index:3000;display:grid;place-items:center;background:rgba(0,0,0,.55);padding:16px}
+.done .card{max-width:420px;width:100%;text-align:center}
+.done .big{font:700 2.4rem/1 var(--display)}
+
+.busicon{width:40px;height:40px}
+.busicon svg{width:40px;height:40px;transition:transform .4s linear}
+.leaflet-tooltip.stoplbl{font:700 14px/1.1 var(--body);border-radius:6px;padding:4px 7px}
+
+@media (max-width:760px){
+  #drive{grid-template-columns:1fr;grid-template-rows:1fr minmax(0,50%)}
+  #panel{border-left:0;border-top:1px solid var(--line);padding-left:max(14px,env(safe-area-inset-left))}
+  .ecart .val{font-size:2.6rem}
+  .next .name{font-size:1.5rem}
+  .list li:nth-child(n+4){display:none}
+}
+@media (prefers-reduced-motion:reduce){.busicon svg{transition:none}}
+</style>
+</head>
+<body>
+
+<!-- ======== Préparation du service ======== -->
+<section id="setup">
+  <div class="wrap">
+    <div class="brand">
+      <h1>Cap<span>Ligne</span></h1>
+      <p>Guidage conducteur : tracé, arrêts, horaires et avance/retard</p>
+    </div>
+
+    <div class="card">
+      <h2>1 · Données de l'exploitation (GTFS)</h2>
+      <div class="drop" id="drop">Déposez ici le fichier GTFS (.zip) de votre réseau</div>
+      <div class="row">
+        <label class="btn primary" for="file">Choisir un fichier .zip</label>
+        <input id="file" type="file" accept=".zip,application/zip" hidden>
+        <button class="btn" id="dl">Télécharger Montélibus</button>
+      </div>
+      <div class="status" id="status">Aucun fichier chargé.</div>
+      <p class="hint">Fichier Montélibus : <a href="https://transport.data.gouv.fr/datasets/horaires-montelibus" target="_blank" rel="noopener">transport.data.gouv.fr</a> → « gtfs-montelibus-mybus.zip ». Le dernier fichier chargé est gardé sur l'appareil.</p>
+    </div>
+
+    <div class="card" id="cLine" hidden>
+      <h2>2 · Ligne</h2>
+      <div class="chips" id="chips"></div>
+    </div>
+
+    <div class="card" id="cTrip" hidden>
+      <h2>3 · Course</h2>
+      <div class="row">
+        <label class="f">Date du service<input id="date" type="date"></label>
+      </div>
+      <div class="seg" id="dirs"></div>
+      <div class="trips" id="trips"></div>
+    </div>
+
+    <div class="card" id="cMode" hidden>
+      <h2>4 · Mode</h2>
+      <div class="seg" id="modes">
+        <button data-m="gps" aria-pressed="true">GPS de l'appareil (en ligne)</button>
+        <button data-m="sim" aria-pressed="false">Simulation (démo / formation)</button>
+      </div>
+      <p class="hint" id="modeHint">Le GPS de la tablette ou du téléphone donne la position du véhicule.</p>
+      <button class="btn primary big" id="go" disabled>Prendre le service</button>
+      <p class="hint" id="goHint" aria-live="polite"></p>
+    </div>
+  </div>
+</section>
+
+<!-- ======== Pupitre conducteur ======== -->
+<section id="drive" hidden>
+  <div class="mapwrap">
+    <div id="map"></div>
+    <div class="tools">
+      <button class="tbtn" id="tQuit" title="Fin de service" aria-label="Fin de service"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+      <button class="tbtn" id="tFollow" title="Suivre le véhicule" aria-label="Suivre le véhicule" aria-pressed="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+      <button class="tbtn" id="tSound" title="Annonces vocales" aria-label="Annonces vocales" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 9a4 4 0 010 6M19 6a8 8 0 010 12"/></svg></button>
+      <button class="tbtn" id="tTheme" title="Jour / nuit" aria-label="Jour / nuit"><svg viewBox="0 0 24 24"><path d="M21 13A9 9 0 1111 3a7 7 0 0010 10z"/></svg></button>
+    </div>
+    <select id="baseSel" aria-label="Fond de carte"><option value="0">Plan IGN</option><option value="1">Esri Rues</option></select>
+    <div class="simbar" id="simbar" hidden>
+      <span class="k">Simulation</span>
+      <label class="row" style="gap:6px">Vitesse <input id="sSpeed" type="range" min="10" max="60" value="24"> <b id="sSpeedV" class="num">24 km/h</b></label>
+      <div class="seg" id="sFactor">
+        <button data-f="1" aria-pressed="false">×1</button>
+        <button data-f="5" aria-pressed="true">×5</button>
+        <button data-f="20" aria-pressed="false">×20</button>
+      </div>
+    </div>
+  </div>
+  <aside id="panel">
+    <div class="head">
+      <div class="badge" id="pBadge">1</div>
+      <div class="dest" id="pDest">→</div>
+      <div class="clock num" id="pClock">--:--</div>
+    </div>
+    <div class="ecart" id="pEcart"><span class="lbl" id="pEcartL">—</span><span class="val num" id="pEcartV">—</span></div>
+    <div class="warn" id="pWarn" hidden>Hors itinéraire</div>
+    <div class="man" id="pMan" hidden><svg id="pManIco" viewBox="0 0 48 48"></svg><div><div class="d num" id="pManD"></div><div class="t" id="pManT"></div></div></div>
+    <div class="atstop" id="pAt" hidden></div>
+    <div class="next">
+      <div class="k">Prochain arrêt</div>
+      <div class="name" id="pNext">—</div>
+      <div class="meta"><span class="time num" id="pNextT">--:--</span><span class="dist num" id="pNextD"></span></div>
+    </div>
+    <ul class="list" id="pList"></ul>
+    <div class="term"><div><div class="k">Terminus</div><b id="pTerm">—</b></div><span class="time num" id="pTermT">--:--</span></div>
+  </aside>
+</section>
+
+<div class="done" id="done" hidden>
+  <div class="card">
+    <div class="k">Terminus atteint</div>
+    <div class="big" id="dName"></div>
+    <p id="dTxt"></p>
+    <div class="row" style="justify-content:center">
+      <button class="btn primary" id="dBack">Course suivante</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const MONTELIBUS_URL = "https://www.data.gouv.fr/api/1/datasets/r/974cede8-3a14-4c7b-b94d-b2655c31932e";
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+/* ====================== Lecture GTFS ====================== */
+function parseCSV(text, onRow){
+  let i = text.charCodeAt(0) === 0xFEFF ? 1 : 0;
+  const n = text.length;
+  let header = null, row = [], field = "", inQ = false, start = i;
+  const endRow = () => {
+    row.push(field); field = "";
+    if (!header) header = row.map(h => h.trim());
+    else if (row.length > 1 || row[0] !== "") {
+      const o = {};
+      for (let k = 0; k < header.length; k++) o[header[k]] = row[k] !== undefined ? row[k].trim() : "";
+      onRow(o);
+    }
+    row = [];
+  };
+  for (; i < n; i++) {
+    const c = text.charCodeAt(i);
+    if (inQ) {
+      if (c === 34) { if (text.charCodeAt(i+1) === 34) { field += '"'; i++; } else inQ = false; }
+      else field += text[i];
+    } else if (c === 34) inQ = true;
+    else if (c === 44) { row.push(field); field = ""; }
+    else if (c === 10) endRow();
+    else if (c !== 13) {
+      // lecture rapide jusqu'au prochain séparateur
+      let j = i; while (j < n) { const d = text.charCodeAt(j); if (d === 44 || d === 10 || d === 13 || d === 34) break; j++; }
+      field += text.slice(i, j); i = j - 1;
+    }
+  }
+  if (field !== "" || row.length) endRow();
+}
+const toSec = t => { if (!t) return null; const p = t.split(":"); return (+p[0])*3600 + (+p[1])*60 + (+(p[2]||0)); };
+const hhmm = s => { if (s == null) return "--:--"; s = Math.round(s/60)*60; const h = Math.floor(s/3600)%24, m = Math.floor(s%3600/60); return String(h).padStart(2,"0")+":"+String(m).padStart(2,"0"); };
+
+const G = { routes:[], trips:[], stops:new Map(), cal:new Map(), calDates:new Map(), stText:"", shText:"", stCache:new Map(), shapes:new Map() };
+
+async function loadZip(buf, label, save){
+  setStatus("Lecture de « "+label+" »…");
+  try {
+    const zip = await JSZip.loadAsync(buf);
+    const read = async name => { const f = zip.file(name) || zip.file(new RegExp("(^|/)"+name.replace(".","\\.")+"$"))[0]; return f ? f.async("string") : ""; };
+    const [routes, trips, stops, cal, cd, st, sh] = await Promise.all(["routes.txt","trips.txt","stops.txt","calendar.txt","calendar_dates.txt","stop_times.txt","shapes.txt"].map(read));
+    if (!routes || !trips || !stops || !st) throw new Error("ce fichier ne ressemble pas à un GTFS (routes, trips, stops ou stop_times manquant)");
+    Object.assign(G, { routes:[], trips:[], stops:new Map(), cal:new Map(), calDates:new Map(), stCache:new Map(), shapes:new Map(), stText:st, shText:sh });
+    parseCSV(routes, r => G.routes.push(r));
+    parseCSV(trips, r => G.trips.push(r));
+    parseCSV(stops, r => G.stops.set(r.stop_id, r));
+    parseCSV(cal, r => G.cal.set(r.service_id, r));
+    parseCSV(cd, r => { if (!G.calDates.has(r.service_id)) G.calDates.set(r.service_id, new Map()); G.calDates.get(r.service_id).set(r.date, r.exception_type); });
+    setStatus(`« ${label} » : ${G.routes.length} lignes, ${G.stops.size} arrêts, ${G.trips.length} course${G.trips.length > 1 ? "s" : ""}.`);
+    if (save) idbSet("gtfs", { buf, label, at: Date.now() });
+    showRoutes();
+  } catch (e) {
+    setStatus("Impossible de lire le fichier : " + e.message, true);
+  }
+}
+function setStatus(t, err){ const s = $("#status"); s.textContent = t; s.classList.toggle("err", !!err); }
+
+/* stockage local du dernier GTFS */
+function idb(){ return new Promise((res, rej) => { const r = indexedDB.open("capligne", 1); r.onupgradeneeded = () => r.result.createObjectStore("f"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function idbSet(k, v){ try { const db = await idb(); db.transaction("f","readwrite").objectStore("f").put(v, k); } catch(e){} }
+async function idbGet(k){ try { const db = await idb(); return await new Promise((res, rej) => { const r = db.transaction("f").objectStore("f").get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); } catch(e){ return null; } }
+
+/* ====================== Choix ligne / course ====================== */
+const UI = { route:null, dir:null, trip:null, mode:"gps" };
+
+function routeColors(r){
+  const bg = /^[0-9a-f]{6}$/i.test(r.route_color||"") ? "#"+r.route_color : "#3fb6ff";
+  const fg = /^[0-9a-f]{6}$/i.test(r.route_text_color||"") ? "#"+r.route_text_color : contrast(bg);
+  return { bg, fg };
+}
+function contrast(hex){ const n = parseInt(hex.slice(1),16); const l = (0.299*(n>>16) + 0.587*(n>>8&255) + 0.114*(n&255))/255; return l > .6 ? "#000000" : "#ffffff"; }
+
+function showRoutes(){
+  const box = $("#chips"); box.textContent = "";
+  const sorted = [...G.routes].sort((a,b) => String(a.route_short_name||a.route_id).localeCompare(String(b.route_short_name||b.route_id), "fr", {numeric:true}));
+  for (const r of sorted) {
+    const b = document.createElement("button");
+    const c = routeColors(r);
+    b.className = "chip"; b.style.background = c.bg; b.style.color = c.fg;
+    b.textContent = r.route_short_name || r.route_id;
+    b.title = r.route_long_name || "";
+    b.setAttribute("aria-pressed", "false");
+    b.onclick = () => selectRoute(r, b);
+    box.appendChild(b);
+  }
+  $("#cLine").hidden = false;
+  const pre = sorted.find(r => r.route_short_name === "1") || sorted[0];
+  if (pre) selectRoute(pre, [...box.children][sorted.indexOf(pre)]);
+}
+
+function stopTimesFor(routeId){
+  if (G.stCache.has(routeId)) return G.stCache.get(routeId);
+  const ids = new Set(G.trips.filter(t => t.route_id === routeId).map(t => t.trip_id));
+  const m = new Map();
+  parseCSV(G.stText, r => { if (ids.has(r.trip_id)) { let a = m.get(r.trip_id); if (!a) m.set(r.trip_id, a = []); a.push(r); } });
+  for (const a of m.values()) a.sort((x,y) => (+x.stop_sequence) - (+y.stop_sequence));
+  G.stCache.set(routeId, m);
+  return m;
+}
+function loadShapes(ids){
+  const need = new Set([...ids].filter(id => id && !G.shapes.has(id)));
+  if (!need.size || !G.shText) return;
+  const m = new Map();
+  parseCSV(G.shText, r => { if (need.has(r.shape_id)) { let a = m.get(r.shape_id); if (!a) m.set(r.shape_id, a = []); a.push(r); } });
+  for (const [id, a] of m) { a.sort((x,y) => (+x.shape_pt_sequence) - (+y.shape_pt_sequence)); G.shapes.set(id, a.map(p => [+p.shape_pt_lat, +p.shape_pt_lon])); }
+}
+
+function isActive(sid, ymd, dow){
+  const ex = G.calDates.get(sid)?.get(ymd);
+  if (ex === "1") return true;
+  if (ex === "2") return false;
+  const c = G.cal.get(sid);
+  if (!c || ymd < c.start_date || ymd > c.end_date) return false;
+  return c[["sunday","monday","tuesday","wednesday","thursday","friday","saturday"][dow]] === "1";
+}
+
+function selectRoute(r, btn){
+  UI.route = r; UI.trip = null; UI.dir = null;
+  for (const c of $("#chips").children) c.setAttribute("aria-pressed", String(c === btn));
+  $("#cTrip").hidden = false; $("#cMode").hidden = false;
+  listTrips();
+}
+
+function listTrips(){
+  const r = UI.route; if (!r) return;
+  const d = $("#date").valueAsDate || new Date();
+  const ymd = d.toISOString().slice(0,10).replace(/-/g,"");
+  const dow = d.getUTCDay();
+  const st = stopTimesFor(r.route_id);
+  const all = [];
+  for (const t of G.trips) {
+    if (t.route_id !== r.route_id || !isActive(t.service_id, ymd, dow)) continue;
+    const s = st.get(t.trip_id); if (!s || s.length < 2) continue;
+    const last = s[s.length-1];
+    const dir = t.trip_headsign || G.stops.get(last.stop_id)?.stop_name || ("Sens " + t.direction_id);
+    all.push({ t, s, dir, dep: toSec(s[0].departure_time || s[0].arrival_time), end: toSec(last.arrival_time || last.departure_time) });
+  }
+  all.sort((a,b) => a.dep - b.dep);
+  const dirs = [...new Set(all.map(x => x.dir))];
+  if (!dirs.includes(UI.dir)) UI.dir = dirs[0] || null;
+  const seg = $("#dirs"); seg.textContent = "";
+  for (const dname of dirs) {
+    const b = document.createElement("button");
+    b.textContent = "→ " + dname; b.setAttribute("aria-pressed", String(dname === UI.dir));
+    b.onclick = () => { UI.dir = dname; UI.trip = null; listTrips(); };
+    seg.appendChild(b);
+  }
+  const box = $("#trips"); box.textContent = "";
+  const now = new Date(); const isToday = ymd === new Date(now.getTime() - now.getTimezoneOffset()*60000).toISOString().slice(0,10).replace(/-/g,"");
+  const nowS = now.getHours()*3600 + now.getMinutes()*60;
+  let flagged = false;
+  const list = all.filter(x => x.dir === UI.dir);
+  if (!list.length) { box.innerHTML = `<p class="hint">Aucune course de cette ligne ce jour-là. Essayez une autre date (les données couvrent une période précise).</p>`; }
+  for (const x of list) {
+    const b = document.createElement("button");
+    const past = isToday && x.end < nowS;
+    const nextOne = isToday && !past && !flagged; if (nextOne) flagged = true;
+    b.className = "trip" + (past ? " past" : "");
+    b.setAttribute("aria-pressed", String(UI.trip?.t.trip_id === x.t.trip_id));
+    const first = G.stops.get(x.s[0].stop_id)?.stop_name || "";
+    b.innerHTML = `<b class="num">${hhmm(x.dep)}</b><span>${esc(first)} → ${esc(x.dir)}<br><small>${x.s.length} arrêts · arrivée ${hhmm(x.end)}</small></span>${nextOne ? '<span class="tag">Prochaine</span>' : past ? '<span class="tag">Passée</span>' : "<span></span>"}`;
+    b.onclick = () => { UI.trip = x; for (const c of box.children) c.setAttribute("aria-pressed", String(c === b)); updateGo(false); };
+    box.appendChild(b);
+    if (nextOne && !UI.trip) { UI.trip = x; b.setAttribute("aria-pressed","true"); requestAnimationFrame(() => b.scrollIntoView({block:"nearest"})); }
+  }
+  // Aucune course à venir (service terminé) : on sélectionne la première, jouable en simulation
+  if (!UI.trip && list.length) { UI.trip = list[0]; box.firstElementChild.setAttribute("aria-pressed","true"); }
+  updateGo(isToday && list.length && !flagged);
+}
+function updateGo(serviceOver){
+  $("#go").disabled = !UI.trip;
+  const h = $("#goHint");
+  if (!UI.trip) h.textContent = "Sélectionnez une course dans la liste ci-dessus (étape 3).";
+  else if (serviceOver && UI.mode === "gps") h.textContent = "Le service de cette ligne est terminé pour aujourd'hui. Choisissez le mode Simulation pour rejouer une course, ou une autre date.";
+  else h.textContent = "";
+}
+
+/* ====================== Géométrie du parcours ====================== */
+function buildModel(x){
+  const stops = x.s.map(r => {
+    const s = G.stops.get(r.stop_id) || {};
+    let arr = toSec(r.arrival_time), dep = toSec(r.departure_time);
+    if (arr == null) arr = dep; if (dep == null) dep = arr;
+    return { id:r.stop_id, name:s.stop_name || r.stop_id, lat:+s.stop_lat, lon:+s.stop_lon, arr, dep };
+  });
+  loadShapes([x.t.shape_id]);
+  const ll = (x.t.shape_id && G.shapes.get(x.t.shape_id)) || stops.map(s => [s.lat, s.lon]);
+  const lat0 = ll.reduce((a,p) => a + p[0], 0) / ll.length, lon0 = ll.reduce((a,p) => a + p[1], 0) / ll.length;
+  const kx = Math.cos(lat0*Math.PI/180) * 111320, ky = 110574;
+  const toXY = (la, lo) => ({ x:(lo-lon0)*kx, y:(la-lat0)*ky });
+  const toLL = p => [p.y/ky + lat0, p.x/kx + lon0];
+  const pts = [];
+  for (const p of ll) { const q = toXY(p[0], p[1]); const l = pts[pts.length-1]; if (!l || Math.hypot(q.x-l.x, q.y-l.y) > 0.5) pts.push(q); }
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i-1] + Math.hypot(pts[i].x-pts[i-1].x, pts[i].y-pts[i-1].y));
+  const T = { trip:x.t, route:UI.route, stops, pts, cum, L:cum[cum.length-1], toXY, toLL, latlngs:ll };
+
+  // position de chaque arrêt sur le tracé (recherche vers l'avant)
+  let seg = 0, prevA = 0;
+  for (const s of stops) {
+    const p = toXY(s.lat, s.lon);
+    let best = null;
+    for (let i = seg; i < pts.length-1; i++) {
+      const r = projSeg(T, p, i);
+      if (!best || r.d < best.d) { best = r; best.i = i; }
+      if (best.d < 50 && r.d > best.d + 300) break;
+    }
+    s.along = Math.max(best ? best.along : prevA, prevA);
+    if (best) seg = best.i;
+    prevA = s.along;
+  }
+  T.maneuvers = findManeuvers(T);
+  return T;
+}
+function projSeg(T, p, i){
+  const a = T.pts[i], b = T.pts[i+1];
+  const dx = b.x-a.x, dy = b.y-a.y, len2 = dx*dx + dy*dy;
+  let t = len2 ? ((p.x-a.x)*dx + (p.y-a.y)*dy) / len2 : 0; t = Math.max(0, Math.min(1, t));
+  const qx = a.x + t*dx, qy = a.y + t*dy;
+  return { d:Math.hypot(p.x-qx, p.y-qy), along:T.cum[i] + t*Math.sqrt(len2) };
+}
+function project(T, p, lo, hi){
+  let best = null;
+  for (let i = 0; i < T.pts.length-1; i++) {
+    if (T.cum[i+1] < lo || T.cum[i] > hi) continue;
+    const r = projSeg(T, p, i); if (!best || r.d < best.d) best = r;
+  }
+  return best;
+}
+function ptAt(T, s){
+  s = Math.max(0, Math.min(T.L, s));
+  let lo = 0, hi = T.cum.length-1;
+  while (hi - lo > 1) { const m = (lo+hi) >> 1; if (T.cum[m] <= s) lo = m; else hi = m; }
+  const a = T.pts[lo], b = T.pts[hi], seg = T.cum[hi] - T.cum[lo];
+  const t = seg ? (s - T.cum[lo]) / seg : 0;
+  return { x:a.x + (b.x-a.x)*t, y:a.y + (b.y-a.y)*t };
+}
+const bear = (a, b) => (Math.atan2(b.x-a.x, b.y-a.y) * 180/Math.PI + 360) % 360;
+const angDiff = (a, b) => ((b - a + 540) % 360) - 180;
+
+function findManeuvers(T){
+  const regions = []; let r = null;
+  for (let s = 30; s < T.L - 30; s += 5) {
+    const p = ptAt(T, s), d = angDiff(bear(ptAt(T, s-25), p), bear(p, ptAt(T, s+25)));
+    if (Math.abs(d) > 30) {
+      if (!r || s - r.last > 10) { if (r) regions.push(r); r = { first:s, last:s, peakS:s, peak:Math.abs(d) }; }
+      else { r.last = s; if (Math.abs(d) > r.peak) { r.peak = Math.abs(d); r.peakS = s; } }
+    }
+  }
+  if (r) regions.push(r);
+  const out = [];
+  for (const g of regions) {
+    const s = g.peakS;
+    let total = 0, prev = null;
+    for (let u = g.first - 20; u <= g.last + 20; u += 5) { const b = bear(ptAt(T, u), ptAt(T, u+5)); if (prev != null) total += Math.abs(angDiff(prev, b)); prev = b; }
+    const sIn = g.first - 30, sOut = g.last + 30;
+    const net = angDiff(bear(ptAt(T, sIn - 20), ptAt(T, sIn)), bear(ptAt(T, sOut), ptAt(T, sOut + 20)));
+    const round = total > 160 && (g.last - g.first) < 140;
+    let txt;
+    if (round) txt = "Au rond-point, " + (Math.abs(net) < 35 ? "tout droit" : Math.abs(net) > 150 ? "demi-tour" : net > 0 ? "sortie à droite" : "sortie à gauche");
+    else if (Math.abs(net) < 35) continue;
+    else if (Math.abs(net) < 60) txt = net > 0 ? "Serrez à droite" : "Serrez à gauche";
+    else if (Math.abs(net) < 140) txt = net > 0 ? "Tournez à droite" : "Tournez à gauche";
+    else txt = "Demi-tour";
+    const at = round ? g.first : s;
+    if (out.length && at - out[out.length-1].s < 30) continue;
+    out.push({ s:at, net, round, txt });
+  }
+  return out;
+}
+
+/* ====================== Conduite ====================== */
+const S = { T:null, along:null, nextIdx:0, offRoute:false, follow:true, sound:true, watch:null, timer:null, sim:null, said:new Set(), wake:null, done:false };
+let map, routeLine, doneLine, busMarker, stopLayer, nextTip, tiles;
+/* Fonds de carte CARTO (données OpenStreetMap) : fonctionnent aussi quand la page est ouverte en fichier local */
+/* Fond principal : Plan IGN (Géoplateforme, service public gratuit sans clé). Secours : Esri. */
+const BASEMAPS = [
+  { name:"Plan IGN", url:"https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&FORMAT=image/png&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}",
+    opts:{ maxNativeZoom:19, maxZoom:20, attribution:'© <a href="https://www.ign.fr" target="_blank" rel="noopener">IGN</a> Géoplateforme' } },
+  { name:"Esri Rues", url:"https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+    opts:{ maxNativeZoom:19, maxZoom:20, attribution:"© Esri, HERE, OpenStreetMap" } }
+];
+let baseIdx = 0, tileErrors = 0, layerCtl;
+function setTiles(idx){
+  if (!map) return;
+  if (idx != null) baseIdx = idx;
+  if (tiles) tiles.remove();
+  tileErrors = 0;
+  const b = BASEMAPS[baseIdx];
+  tiles = L.tileLayer(b.url, b.opts).addTo(map);
+  tiles.on("tileload", () => { tileErrors = 0; });
+  tiles.on("tileerror", () => {
+    // si le fond refuse de s'afficher, on passe automatiquement au suivant
+    if (++tileErrors >= 6 && baseIdx < BASEMAPS.length - 1) setTiles(baseIdx + 1);
+  });
+  const sel = $("#baseSel"); if (sel) sel.value = String(baseIdx);
+}
+
+function nowSec(){
+  if (S.sim) return S.sim.t;
+  const d = new Date();
+  let s = d.getHours()*3600 + d.getMinutes()*60 + d.getSeconds() + d.getMilliseconds()/1000;
+  if (S.T && s + 43200 < S.T.stops[0].dep) s += 86400; // courses après minuit (25:10…)
+  return s;
+}
+function schedAt(T, s){
+  const st = T.stops;
+  if (s <= st[0].along) return st[0].dep;
+  for (let i = 0; i < st.length-1; i++) {
+    const a = st[i], b = st[i+1];
+    if (s <= b.along) { const span = b.along - a.along; return span > 0 ? a.dep + (s - a.along)/span * (b.arr - a.dep) : b.arr; }
+  }
+  return st[st.length-1].arr;
+}
+
+function startDrive(){
+  const T = S.T = buildModel(UI.trip);
+  Object.assign(S, { along:null, nextIdx:0, offRoute:false, said:new Set(), done:false, follow:true });
+  $("#setup").hidden = true; $("#drive").hidden = false;
+  const c = routeColors(T.route);
+  $("#pBadge").textContent = T.route.route_short_name || T.route.route_id;
+  $("#pBadge").style.background = c.bg; $("#pBadge").style.color = c.fg;
+  $("#pDest").textContent = "→ " + UI.trip.dir;
+  $("#pTerm").textContent = T.stops[T.stops.length-1].name;
+  $("#pTermT").textContent = hhmm(T.stops[T.stops.length-1].arr);
+  $("#tFollow").setAttribute("aria-pressed","true");
+
+  if (!map) {
+    map = L.map("map", { zoomControl:false, attributionControl:true });
+    setTiles();
+    L.control.zoom({ position:"topright" }).addTo(map);
+    map.on("dragstart", () => { S.follow = false; $("#tFollow").setAttribute("aria-pressed","false"); });
+  }
+  [routeLine, doneLine, busMarker, stopLayer].forEach(l => l && l.remove());
+  routeLine = L.polyline(T.latlngs, { color:c.bg, weight:8, opacity:.9 }).addTo(map);
+  doneLine = L.polyline([], { color:"#8a96a3", weight:8, opacity:.95 }).addTo(map);
+  stopLayer = L.layerGroup().addTo(map);
+  T.stops.forEach((s, i) => {
+    s.marker = L.circleMarker([s.lat, s.lon], { radius:7, color:c.bg, weight:4, fillColor:"#ffffff", fillOpacity:1 }).addTo(stopLayer);
+    s.marker.bindTooltip(`${esc(s.name)} · ${hhmm(s.dep)}`, { direction:"top", className:"stoplbl" });
+  });
+  busMarker = L.marker(T.latlngs[0], { icon:L.divIcon({ className:"busicon", iconSize:[40,40], iconAnchor:[20,20],
+    html:`<svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" fill="#0b1118" stroke="#fff" stroke-width="3"/><path d="M20 8 L29 28 L20 23 L11 28 Z" fill="#3fb6ff"/></svg>` }), zIndexOffset:1000 }).addTo(map);
+  setTimeout(() => { map.invalidateSize(); map.fitBounds(routeLine.getBounds(), { padding:[30,30] }); }, 50);
+
+  requestWake();
+  if (UI.mode === "sim") startSim(); else startGps();
+  clearInterval(S.timer); S.timer = setInterval(render, 1000);
+  render();
+}
+
+function stopDrive(){
+  clearInterval(S.timer); clearInterval(S.sim?.iv); S.sim = null;
+  if (S.watch != null) navigator.geolocation.clearWatch(S.watch); S.watch = null;
+  try { S.wake?.release(); } catch(e){} S.wake = null;
+  speechSynthesis?.cancel?.();
+  $("#drive").hidden = true; $("#setup").hidden = false; $("#done").hidden = true; $("#simbar").hidden = true;
+  listTrips();
+}
+
+async function requestWake(){ try { S.wake = await navigator.wakeLock?.request("screen"); } catch(e){} }
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !$("#drive").hidden) requestWake(); });
+
+function startGps(){
+  if (!navigator.geolocation) { showWarn("GPS indisponible sur cet appareil"); return; }
+  S.watch = navigator.geolocation.watchPosition(p => onGps(p.coords), e => showWarn("GPS : " + (e.code === 1 ? "autorisation refusée" : "signal indisponible")), { enableHighAccuracy:true, maximumAge:1000, timeout:20000 });
+}
+function onGps(c){
+  const T = S.T, p = T.toXY(c.latitude, c.longitude);
+  let r = S.along == null ? null : project(T, p, S.along - 300, S.along + 2000);
+  if (!r || r.d > 150) r = project(T, p, -1, Infinity);
+  S.offRoute = r.d > 60;
+  let a = r.along;
+  if (S.along != null && a < S.along && S.along - a < 40) a = S.along; // bruit GPS : on ne recule pas
+  update(a, [c.latitude, c.longitude], c.heading);
+}
+
+function startSim(){
+  const T = S.T;
+  S.sim = { t:T.stops[0].dep - 40, along:T.stops[0].along, next:1, dwell:0, kmh:+$("#sSpeed").value, factor:+($("#sFactor [aria-pressed=true]")?.dataset.f || 5) };
+  $("#simbar").hidden = false;
+  S.sim.iv = setInterval(() => {
+    const m = S.sim; if (!m || S.done) return;
+    const dt = 0.2 * m.factor; m.t += dt;
+    if (m.dwell > 0) m.dwell -= dt;
+    else if (!(m.next === 1 && m.t < T.stops[0].dep)) {
+      let na = m.along + m.kmh/3.6 * dt;
+      const nx = T.stops[m.next];
+      if (nx && na >= nx.along) { na = nx.along; m.next++; m.dwell = m.next >= T.stops.length ? 0 : 15; }
+      m.along = Math.min(na, T.L);
+    }
+    update(m.along, T.toLL(ptAt(T, m.along)));
+  }, 200);
+}
+
+function update(along, ll, heading){
+  const T = S.T;
+  S.along = along;
+  const p1 = ptAt(T, along), p2 = ptAt(T, along + 15);
+  const hd = (heading != null && !isNaN(heading) && S.offRoute) ? heading : bear(p1, p2);
+  busMarker.setLatLng(ll);
+  const svg = busMarker.getElement()?.querySelector("svg"); if (svg) svg.style.transform = `rotate(${hd}deg)`;
+  if (S.follow) map.setView(ll, Math.max(map.getZoom(), 16), { animate:true });
+
+  // tracé déjà parcouru
+  const done = []; for (let i = 0; i < T.pts.length && T.cum[i] <= along; i++) done.push(T.toLL(T.pts[i]));
+  done.push(T.toLL(p1)); doneLine.setLatLngs(done);
+
+  // arrêts franchis
+  let k = T.stops.findIndex(s => s.along > along + 15); if (k < 0) k = T.stops.length;
+  if (k > S.nextIdx && S.nextIdx > 0) {
+    const passed = T.stops[k-1];
+    const e = nowSec() - passed.dep;
+    if (Math.abs(e) >= 60) say((e > 0 ? "Retard de " : "Avance de ") + minutesTxt(e));
+  }
+  S.nextIdx = k;
+  render();
+  if (along >= T.L - 20 || k >= T.stops.length) finish();
+}
+
+function minutesTxt(e){ const m = Math.round(Math.abs(e)/60); return m + (m > 1 ? " minutes" : " minute"); }
+function fmtEcart(e){ const a = Math.round(Math.abs(e)), m = Math.floor(a/60), s = a % 60; return (e >= 0 ? "+" : "−") + m + ":" + String(s).padStart(2,"0"); }
+function fmtDist(d){ return d >= 1000 ? (d/1000).toFixed(1).replace(".",",") + " km" : (Math.round(d/10)*10) + " m"; }
+
+function render(){
+  const T = S.T; if (!T) return;
+  const now = nowSec();
+  $("#pClock").textContent = S.sim ? hhmm(Math.floor(now/60)*60 + 30) : new Date().toTimeString().slice(0,5);
+  const box = $("#pEcart");
+  if (S.along == null) { box.className = "ecart"; $("#pEcartL").textContent = "Recherche GPS…"; $("#pEcartV").textContent = "—"; return; }
+
+  const along = S.along;
+  const at = T.stops.findIndex(s => Math.abs(s.along - along) < 20);
+  let e;
+  if (at === 0 && now < T.stops[0].dep) {
+    box.className = "ecart wait"; $("#pEcartL").textContent = "Départ dans"; $("#pEcartV").textContent = fmtEcart(T.stops[0].dep - now).slice(1);
+  } else {
+    e = at >= 0 ? now - T.stops[at].dep : now - schedAt(T, along);
+    const cls = e >= 60 ? "late" : e <= -60 ? "early" : "ok";
+    box.className = "ecart " + cls;
+    $("#pEcartL").textContent = cls === "late" ? "Retard" : cls === "early" ? "Avance" : "À l'heure";
+    $("#pEcartV").textContent = fmtEcart(e);
+  }
+  $("#pWarn").hidden = !S.offRoute;
+  if (S.offRoute) $("#pWarn").textContent = "Hors itinéraire : rejoignez le tracé";
+
+  const atEl = $("#pAt");
+  if (at >= 0 && at < T.stops.length-1) { atEl.hidden = false; atEl.textContent = `À l'arrêt ${T.stops[at].name} · départ ${hhmm(T.stops[at].dep)}`; }
+  else atEl.hidden = true;
+
+  const nx = T.stops[S.nextIdx];
+  T.stops.forEach((s, i) => s.marker.setStyle({ radius: i === S.nextIdx ? 10 : 7, fillColor: i < S.nextIdx ? "#8a96a3" : "#ffffff" }));
+  if (nx) {
+    const dist = nx.along - along;
+    $("#pNext").textContent = nx.name; $("#pNextT").textContent = hhmm(nx.dep); $("#pNextD").textContent = fmtDist(dist);
+    if (nextTip !== S.nextIdx) { T.stops.forEach(s => s.marker.closeTooltip()); nx.marker.openTooltip(); nextTip = S.nextIdx; }
+    const key = "stop" + S.nextIdx;
+    if (dist < 250 && !S.said.has(key)) { S.said.add(key); say("Prochain arrêt : " + nx.name); }
+  }
+  const ul = $("#pList"); ul.textContent = "";
+  T.stops.slice(S.nextIdx + 1, S.nextIdx + 6).forEach(s => {
+    const li = document.createElement("li");
+    const a = document.createElement("span"); a.textContent = s.name;
+    const b = document.createElement("span"); b.className = "num"; b.textContent = hhmm(s.dep);
+    li.append(a, b); ul.appendChild(li);
+  });
+
+  // guidage
+  const m = T.maneuvers.find(m => m.s > along + 5);
+  const mb = $("#pMan");
+  if (m && m.s - along < 450) {
+    const dist = m.s - along;
+    mb.hidden = false; $("#pManD").textContent = dist < 25 ? "Maintenant" : "Dans " + fmtDist(dist); $("#pManT").textContent = m.txt;
+    $("#pManIco").innerHTML = arrowSvg(m);
+    const key = "man" + m.s;
+    if (dist < 130 && !S.said.has(key)) { S.said.add(key); say((dist > 40 ? "Dans " + Math.round(dist/10)*10 + " mètres, " : "") + m.txt.toLowerCase()); }
+  } else mb.hidden = true;
+}
+
+function arrowSvg(m){
+  const a = Math.max(-150, Math.min(150, m.net));
+  if (m.round) return `<circle cx="24" cy="22" r="8" fill="none" stroke="#06121c" stroke-width="4"/><path d="M24 44 V30" stroke="#06121c" stroke-width="5" stroke-linecap="round"/><g transform="rotate(${a} 24 22)"><path d="M24 14 V3 M18 9 L24 3 L30 9" fill="none" stroke="#06121c" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></g>`;
+  return `<path d="M24 44 V26" stroke="#06121c" stroke-width="6" stroke-linecap="round"/><g transform="rotate(${a} 24 26)"><path d="M24 26 V6 M14 15 L24 5 L34 15" fill="none" stroke="#06121c" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></g>`;
+}
+
+function say(t){
+  if (!S.sound || !window.speechSynthesis) return;
+  try { const u = new SpeechSynthesisUtterance(t); u.lang = "fr-FR"; u.rate = 1.05; speechSynthesis.speak(u); } catch(e){}
+}
+function showWarn(t){ $("#pWarn").hidden = false; $("#pWarn").textContent = t; }
+
+function finish(){
+  if (S.done) return; S.done = true;
+  const T = S.T, last = T.stops[T.stops.length-1];
+  const e = nowSec() - last.arr;
+  $("#dName").textContent = last.name;
+  $("#dTxt").textContent = `Arrivée prévue ${hhmm(last.arr)}. ` + (Math.abs(e) < 60 ? "Course à l'heure." : (e > 0 ? "Retard de " : "Avance de ") + minutesTxt(e) + ".");
+  $("#done").hidden = false;
+  say("Terminus, " + last.name);
+}
+
+/* ====================== Branchements ====================== */
+$("#file").onchange = e => { const f = e.target.files[0]; if (f) f.arrayBuffer().then(b => loadZip(b, f.name, true)); };
+const drop = $("#drop");
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) f.arrayBuffer().then(b => loadZip(b, f.name, true)); };
+$("#dl").onclick = async () => {
+  setStatus("Téléchargement depuis data.gouv.fr…");
+  try {
+    const r = await fetch(MONTELIBUS_URL); if (!r.ok) throw new Error("HTTP " + r.status);
+    loadZip(await r.arrayBuffer(), "gtfs-montelibus-mybus.zip", true);
+  } catch (e) {
+    setStatus("Téléchargement direct refusé par le navigateur. Téléchargez le fichier avec le lien ci-dessous, puis choisissez-le ici.", true);
+  }
+};
+$("#date").onchange = () => { UI.trip = null; listTrips(); };
+$("#modes").onclick = e => { const b = e.target.closest("button"); if (!b) return; UI.mode = b.dataset.m;
+  for (const c of $("#modes").children) c.setAttribute("aria-pressed", String(c === b));
+  $("#modeHint").textContent = UI.mode === "gps" ? "Le GPS de la tablette ou du téléphone donne la position du véhicule." : "Un véhicule virtuel parcourt la ligne à la vitesse choisie, avec une horloge simulée. Utile pour tester ou former un conducteur sans rouler."; listTrips(); };
+$("#go").onclick = () => { if (UI.trip) startDrive(); };
+$("#tQuit").onclick = stopDrive;
+$("#dBack").onclick = stopDrive;
+$("#tFollow").onclick = () => { S.follow = true; $("#tFollow").setAttribute("aria-pressed","true"); if (S.along != null) map.setView(S.T.toLL(ptAt(S.T, S.along)), Math.max(map.getZoom(), 16)); };
+$("#tSound").onclick = () => { S.sound = !S.sound; $("#tSound").setAttribute("aria-pressed", String(S.sound)); if (!S.sound) speechSynthesis?.cancel?.(); };
+$("#tTheme").onclick = () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === "light" ? "dark" : "light"; try { localStorage.setItem("capligne-theme", r.dataset.theme); } catch(e){} };
+$("#baseSel").onchange = e => setTiles(+e.target.value);
+$("#sSpeed").oninput = e => { $("#sSpeedV").textContent = e.target.value + " km/h"; if (S.sim) S.sim.kmh = +e.target.value; };
+$("#sFactor").onclick = e => { const b = e.target.closest("button"); if (!b) return; for (const c of $("#sFactor").children) c.setAttribute("aria-pressed", String(c === b)); if (S.sim) S.sim.factor = +b.dataset.f; };
+
+(async function init(){
+  try { const t = localStorage.getItem("capligne-theme"); if (t) document.documentElement.dataset.theme = t; } catch(e){}
+  const d = new Date(); $("#date").value = new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0,10);
+  if (typeof JSZip === "undefined" || typeof L === "undefined") { setStatus("Connexion internet nécessaire au premier lancement (carte et lecture du fichier).", true); return; }
+  const saved = await idbGet("gtfs");
+  if (saved?.buf) loadZip(saved.buf, saved.label, false);
+})();
+</script>
+</body>
+</html>
